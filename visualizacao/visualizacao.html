@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WifiMapper — trajeto e observações</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  >
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Arial, Helvetica, sans-serif;
+      color: #20252b;
+      background: #f4f6f8;
+    }
+    header {
+      padding: 14px 18px;
+      background: #263746;
+      color: white;
+    }
+    header h1 { margin: 0 0 5px; font-size: 20px; }
+    header p { margin: 0; font-size: 13px; color: #d7e0e7; }
+    .barra {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      padding: 12px 18px;
+      background: white;
+      border-bottom: 1px solid #d9e0e5;
+    }
+    .barra label { font-size: 14px; font-weight: bold; }
+    input[type=file] { max-width: 100%; }
+    #estado { font-size: 13px; color: #52616d; }
+    .resumo {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 22px;
+      padding: 10px 18px;
+      background: #edf2f5;
+      border-bottom: 1px solid #d9e0e5;
+      font-size: 13px;
+    }
+    .resumo strong { color: #172b3a; }
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 350px;
+      min-height: 68vh;
+    }
+    #mapa { min-height: 68vh; background: #e5e9ec; }
+    aside {
+      padding: 16px;
+      overflow-y: auto;
+      max-height: 75vh;
+      background: white;
+      border-left: 1px solid #d9e0e5;
+    }
+    aside h2 { margin: 0 0 12px; font-size: 17px; }
+    .ajuda { color: #687782; font-size: 13px; line-height: 1.5; }
+    .cartao {
+      border: 1px solid #dce3e8;
+      border-radius: 7px;
+      padding: 10px;
+      margin: 0 0 10px;
+      font-size: 13px;
+    }
+    .cartao h3 { margin: 0 0 8px; font-size: 14px; }
+    .campo { margin: 4px 0; overflow-wrap: anywhere; }
+    .campo span { color: #64727d; }
+    .aviso {
+      margin: 12px 18px;
+      padding: 10px 12px;
+      border-left: 4px solid #d69a26;
+      background: #fff8e8;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .marcador {
+      background: #176b9b;
+      border: 2px solid white;
+      border-radius: 50%;
+      box-shadow: 0 1px 5px #3338;
+      color: white;
+      text-align: center;
+      font: bold 11px Arial, sans-serif;
+      line-height: 24px;
+    }
+    @media (max-width: 800px) {
+      main { grid-template-columns: 1fr; }
+      #mapa { min-height: 58vh; }
+      aside { max-height: none; border-left: 0; border-top: 1px solid #d9e0e5; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>WifiMapper</h1>
+    <p>Trajeto percorrido e observações Wi-Fi georreferenciadas</p>
+  </header>
+
+  <section class="barra">
+    <label for="arquivoCsv">Selecione o arquivo CSV:</label>
+    <input id="arquivoCsv" type="file" accept=".csv,text/csv">
+    <span id="estado">Aguardando o arquivo CSV.</span>
+  </section>
+
+  <section class="resumo" id="resumo">
+    <span>Observações: <strong>—</strong></span>
+    <span>Posições: <strong>—</strong></span>
+    <span>Período: <strong>—</strong></span>
+  </section>
+
+  <div class="aviso" id="aviso" hidden></div>
+
+  <main>
+    <div id="mapa"></div>
+    <aside>
+      <h2>Observações no local</h2>
+      <div id="detalhes" class="ajuda">
+        Selecione um arquivo CSV e clique em um marcador no mapa para consultar
+        os dados técnicos registrados naquela posição. Nenhum identificador da
+        rede será exibido.
+      </div>
+    </aside>
+  </main>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script>
+    const mapa = L.map('mapa');
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 20,
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(mapa);
+    mapa.setView([-14.8564, -40.8475], 15);
+
+    let camadaTrajeto = null;
+    let camadaMarcadores = null;
+
+    const entradaArquivo = document.getElementById('arquivoCsv');
+    const estado = document.getElementById('estado');
+    const resumo = document.getElementById('resumo');
+    const detalhes = document.getElementById('detalhes');
+    const aviso = document.getElementById('aviso');
+
+    entradaArquivo.addEventListener('change', async (evento) => {
+      const arquivo = evento.target.files[0];
+      if (!arquivo) return;
+
+      estado.textContent = 'Lendo e processando o CSV...';
+      try {
+        const texto = await arquivo.text();
+        const registros = interpretarCsv(texto);
+        montarVisualizacao(registros);
+      } catch (erro) {
+        console.error(erro);
+        estado.textContent = 'Não foi possível ler o CSV: ' + erro.message;
+      }
+    });
+
+    // Parser CSV que respeita campos entre aspas e aspas escapadas.
+    function interpretarCsv(texto) {
+      const linhas = [];
+      let linha = [];
+      let campo = '';
+      let entreAspas = false;
+
+      for (let i = 0; i < texto.length; i++) {
+        const caractere = texto[i];
+
+        if (caractere === '"') {
+          if (entreAspas && texto[i + 1] === '"') {
+            campo += '"';
+            i++;
+          } else {
+            entreAspas = !entreAspas;
+          }
+        } else if (caractere === ';' && !entreAspas) {
+          linha.push(campo);
+          campo = '';
+        } else if ((caractere === '\n' || caractere === '\r') && !entreAspas) {
+          if (caractere === '\r' && texto[i + 1] === '\n') i++;
+          linha.push(campo);
+          if (linha.some(valor => valor.trim() !== '')) linhas.push(linha);
+          linha = [];
+          campo = '';
+        } else {
+          campo += caractere;
+        }
+      }
+      if (campo.length || linha.length) {
+        linha.push(campo);
+        if (linha.some(valor => valor.trim() !== '')) linhas.push(linha);
+      }
+
+      if (linhas.length < 2) throw new Error('O arquivo não contém registros.');
+
+      const cabecalho = linhas[0].map(v => v.trim().toLowerCase());
+      const indice = nome => cabecalho.indexOf(nome.toLowerCase());
+
+      const campos = {
+        frequencia: indice('frequencia'),
+        intensidade: indice('intensidade') >= 0 ? indice('intensidade') : indice('intensidadesinal'),
+        capacidades: indice('capacidades'),
+        latitude: indice('latitude'),
+        longitude: indice('longitude'),
+        dataHora: indice('datahora')
+      };
+
+      for (const [nome, posicao] of Object.entries(campos)) {
+        if (posicao < 0) throw new Error('Coluna obrigatória ausente: ' + nome);
+      }
+
+      return linhas.slice(1).map(colunas => ({
+        frequencia: Number(colunas[campos.frequencia]),
+        intensidade: Number(colunas[campos.intensidade]),
+        capacidades: (colunas[campos.capacidades] || '').replace(/^"|"$/g, ''),
+        latitude: Number(colunas[campos.latitude]),
+        longitude: Number(colunas[campos.longitude]),
+        dataHora: (colunas[campos.dataHora] || '').trim()
+      })).filter(r =>
+        Number.isFinite(r.latitude) &&
+        Number.isFinite(r.longitude) &&
+        Number.isFinite(r.frequencia)
+      );
+    }
+
+    function chavePosicao(registro) {
+      return registro.latitude.toFixed(7) + ',' + registro.longitude.toFixed(7);
+    }
+
+    function converterData(valor) {
+      const partes = valor.match(
+        /^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2}):(\d{2})$/
+      );
+      if (!partes) return new Date(0);
+      return new Date(
+        Number(partes[3]), Number(partes[2]) - 1, Number(partes[1]),
+        Number(partes[4]), Number(partes[5]), Number(partes[6])
+      );
+    }
+
+    function escaparHtml(valor) {
+      return String(valor ?? '').replace(/[&<>"']/g, caractere => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;',
+        '"': '&quot;', "'": '&#039;'
+      })[caractere]);
+    }
+
+    function montarVisualizacao(registros) {
+      if (!registros.length) throw new Error('Nenhuma observação com coordenadas válidas.');
+
+      registros.sort((a, b) => converterData(a.dataHora) - converterData(b.dataHora));
+
+      const grupos = new Map();
+      for (const registro of registros) {
+        const chave = chavePosicao(registro);
+        if (!grupos.has(chave)) grupos.set(chave, []);
+        grupos.get(chave).push(registro);
+      }
+
+      const pontos = [...grupos.entries()].map(([chave, observacoes]) => {
+        const primeira = observacoes[0];
+        return {
+          chave,
+          latitude: primeira.latitude,
+          longitude: primeira.longitude,
+          observacoes,
+          dataInicial: observacoes[0].dataHora,
+          dataFinal: observacoes[observacoes.length - 1].dataHora
+        };
+      });
+
+      if (camadaTrajeto) mapa.removeLayer(camadaTrajeto);
+      if (camadaMarcadores) mapa.removeLayer(camadaMarcadores);
+
+      // O trajeto usa uma posição por instante de coleta, sem repetir
+      // o mesmo ponto para cada rede detectada naquele instante.
+      const caminho = [];
+      let ultimaChaveTempo = '';
+      for (const r of registros) {
+        const chaveTempo = r.dataHora + '|' + chavePosicao(r);
+        if (chaveTempo !== ultimaChaveTempo) {
+          caminho.push([r.latitude, r.longitude]);
+          ultimaChaveTempo = chaveTempo;
+        }
+      }
+
+      camadaTrajeto = L.polyline(caminho, {
+        color: '#e06b28',
+        weight: 4,
+        opacity: 0.85
+      }).addTo(mapa);
+
+      camadaMarcadores = L.layerGroup().addTo(mapa);
+
+      for (const ponto of pontos) {
+        const quantidade = ponto.observacoes.length;
+        const icone = L.divIcon({
+          className: '',
+          html: `<div class="marcador">${quantidade}</div>`,
+          iconSize: [28, 28],
+          iconAnchor: [14, 14]
+        });
+
+        L.marker([ponto.latitude, ponto.longitude], { icon: icone })
+          .addTo(camadaMarcadores)
+          .on('click', () => mostrarDetalhes(ponto));
+      }
+
+      const datas = registros.map(r => converterData(r.dataHora)).filter(d => d.getTime() > 0);
+      const inicio = datas.length ? new Date(Math.min(...datas.map(d => d.getTime()))) : null;
+      const fim = datas.length ? new Date(Math.max(...datas.map(d => d.getTime()))) : null;
+      const formatador = new Intl.DateTimeFormat('pt-BR', {
+        day: '2-digit', month: '2-digit', year: 'numeric',
+        hour: '2-digit', minute: '2-digit', second: '2-digit'
+      });
+
+      resumo.innerHTML = `
+        <span>Observações: <strong>${registros.length.toLocaleString('pt-BR')}</strong></span>
+        <span>Posições: <strong>${pontos.length.toLocaleString('pt-BR')}</strong></span>
+        <span>Período: <strong>${inicio ? formatador.format(inicio) : '—'} a ${fim ? formatador.format(fim) : '—'}</strong></span>
+      `;
+
+      const intensidades = registros.map(r => r.intensidade);
+      const todosZero = intensidades.every(v => v === 0);
+      aviso.hidden = !todosZero;
+      aviso.textContent = todosZero
+        ? 'Atenção: o campo de intensidade está registrado como 0 em todas as observações. O mapa não utiliza esse campo para dimensionar ou colorir os marcadores.'
+        : 'Os marcadores agrupam observações registradas na mesma coordenada. O número dentro do marcador indica a quantidade de observações naquele local.';
+
+      mapa.fitBounds(camadaTrajeto.getBounds().isValid()
+        ? camadaTrajeto.getBounds().pad(0.08)
+        : L.latLngBounds(pontos.map(p => [p.latitude, p.longitude])).pad(0.08));
+
+      estado.textContent = 'Arquivo carregado: ' + registros.length.toLocaleString('pt-BR') + ' observações.';
+      detalhes.innerHTML = '<p class="ajuda">Clique em um marcador para consultar as observações registradas naquele local.</p>';
+    }
+
+    function mostrarDetalhes(ponto) {
+      const itens = ponto.observacoes.map((r, indice) => `
+        <article class="cartao">
+          <h3>Observação ${indice + 1}</h3>
+          <div class="campo"><span>Data/hora:</span> ${escaparHtml(r.dataHora)}</div>
+          <div class="campo"><span>Frequência:</span> ${escaparHtml(r.frequencia)} MHz</div>
+          <div class="campo"><span>Intensidade:</span> ${escaparHtml(r.intensidade)} dBm</div>
+          <div class="campo"><span>Capacidades:</span> ${escaparHtml(r.capacidades || 'Não informado')}</div>
+          <div class="campo"><span>Latitude:</span> ${r.latitude.toFixed(8)}</div>
+          <div class="campo"><span>Longitude:</span> ${r.longitude.toFixed(8)}</div>
+        </article>
+      `).join('');
+
+      detalhes.innerHTML = `
+        <p class="ajuda">
+          <strong>${ponto.observacoes.length}</strong> observação(ões) nesta posição.<br>
+          Latitude: ${ponto.latitude.toFixed(8)}<br>
+          Longitude: ${ponto.longitude.toFixed(8)}
+        </p>
+        ${itens}
+      `;
+    }
+  </script>
+</body>
+</html>

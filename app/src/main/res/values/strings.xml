@@ -1,0 +1,6 @@
+<resources>
+    <string name="nome_aplicativo">WifiMapper</string>
+    <string name="iniciar_mapeamento">Iniciar mapeamento</string>
+    <string name="interromper_mapeamento">Interromper mapeamento</string>
+    <string name="exportar_dados">Exportar dados por e-mail</string>
+</resources>
